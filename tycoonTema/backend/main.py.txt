@@ -1,0 +1,201 @@
+import datetime
+import sqlite3
+import asyncio
+from pydantic import BaseModel
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+import uvicorn
+from aiogram import Bot, Dispatcher, Router, F
+from aiogram.types import Message, WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.filters import Command
+
+# ==========================================
+# 1. КОНФИГУРАЦИЯ БОТА
+# ==========================================
+BOT_TOKEN = "8578625011:AAFiufaHfgE3o_2Zc_bY4aHVvN5pmnjd74A"
+DB_PATH = "game_v2.db"
+
+# ==========================================
+# 2. БАЗА ДАННЫХ И ЭКОНОМИКА
+# ==========================================
+def init_db():
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    # Таблица профилей
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS users (
+        telegram_id INTEGER PRIMARY KEY,
+        username TEXT,
+        balance REAL DEFAULT 0.0,
+        last_income_tick TEXT,
+        last_daily_bonus TEXT
+    )""")
+    # Таблица покупок (чтобы вмещать сколько угодно бизнесов)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS user_upgrades (
+        telegram_id INTEGER,
+        item_id TEXT,
+        level INTEGER DEFAULT 0,
+        PRIMARY KEY (telegram_id, item_id)
+    )""")
+    conn.commit()
+    conn.close()
+
+init_db()
+
+# Полный баланс всех 9 объектов
+GAME_BALANCE = {
+    "stall": {"base_cost": 10.0, "base_income": 0.05, "type": "business"},
+    "office": {"base_cost": 250.0, "base_income": 1.50, "type": "business"},
+    "factory": {"base_cost": 5000.0, "base_income": 30.0, "type": "business"},
+    "ai_company": {"base_cost": 100000.0, "base_income": 800.0, "type": "business"},
+    "corporation": {"base_cost": 2500000.0, "base_income": 15000.0, "type": "business"},
+    
+    "bike": {"base_cost": 15.0, "base_income": 0.02, "type": "transport"},
+    "vaz": {"base_cost": 400.0, "base_income": 2.0, "type": "transport"},
+    "ferrari": {"base_cost": 30000.0, "base_income": 150.0, "type": "transport"},
+    "helicopter": {"base_cost": 800000.0, "base_income": 4000.0, "type": "transport"}
+}
+GLOBAL_MODIFIER = 0.82 # Аппаратная скидка 18%
+
+def calculate_upgrade_cost(item_id: str, current_level: int) -> float:
+    base = GAME_BALANCE[item_id]["base_cost"]
+    return round((base * (1.15 ** current_level)) * GLOBAL_MODIFIER, 2)
+
+# ==========================================
+# 3. API СЕРВЕР (Для связи с Web App)
+# ==========================================
+app = FastAPI()
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+
+class UserIDRequest(BaseModel):
+    telegram_id: int
+
+class UpgradeRequest(BaseModel):
+    telegram_id: int
+    item_id: str
+
+@app.post("/api/sync")
+async def sync_profile(data: UserIDRequest):
+    """Отдает игре данные профиля и начисляет пассивный доход пока игрока не было"""
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT balance, last_income_tick FROM users WHERE telegram_id = ?", (data.telegram_id,))
+    user = cursor.fetchone()
+    
+    if not user:
+        cursor.execute("INSERT INTO users (telegram_id, last_income_tick) VALUES (?, ?)", (data.telegram_id, datetime.datetime.now().isoformat()))
+        conn.commit()
+        user = (0.0, datetime.datetime.now().isoformat())
+        
+    balance, last_tick_str = user
+    last_tick = datetime.datetime.fromisoformat(last_tick_str)
+    now = datetime.datetime.now()
+    
+    cursor.execute("SELECT item_id, level FROM user_upgrades WHERE telegram_id = ?", (data.telegram_id,))
+    db_levels = dict(cursor.fetchall())
+    levels = {k: db_levels.get(k, 0) for k in GAME_BALANCE.keys()}
+    
+    income_per_sec = sum(levels[k] * GAME_BALANCE[k]["base_income"] for k in GAME_BALANCE.keys())
+    seconds_passed = max(0, int((now - last_tick).total_seconds()))
+    offline_earned = round(income_per_sec * seconds_passed, 2)
+    new_balance = round(balance + offline_earned, 2)
+    
+    cursor.execute("UPDATE users SET balance = ?, last_income_tick = ? WHERE telegram_id = ?", (new_balance, now.isoformat(), data.telegram_id))
+    conn.commit()
+    conn.close()
+    
+    prices = {k: calculate_upgrade_cost(k, levels[k]) for k in GAME_BALANCE.keys()}
+    
+    return {
+        "balance": new_balance,
+        "offline_earned": offline_earned,
+        "income_per_second": income_per_sec,
+        "levels": levels,
+        "prices": prices
+    }
+
+@app.post("/api/upgrade")
+async def upgrade_item(data: UpgradeRequest):
+    """Проверка и покупка бизнесов/транспорта"""
+    if data.item_id not in GAME_BALANCE:
+        raise HTTPException(status_code=400, detail="Unknown item")
+        
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT balance FROM users WHERE telegram_id = ?", (data.telegram_id,))
+    res = cursor.fetchone()
+    
+    balance = res[0] if res else 0
+    cursor.execute("SELECT level FROM user_upgrades WHERE telegram_id = ? AND item_id = ?", (data.telegram_id, data.item_id))
+    lvl_res = cursor.fetchone()
+    current_level = lvl_res[0] if lvl_res else 0
+    
+    cost = calculate_upgrade_cost(data.item_id, current_level)
+    if balance < cost:
+        conn.close()
+        return {"success": False, "message": "Недостаточно средств!"}
+        
+    new_balance = round(balance - cost, 2)
+    new_level = current_level + 1
+    
+    if current_level == 0:
+        cursor.execute("INSERT INTO user_upgrades (telegram_id, item_id, level) VALUES (?, ?, ?)", (data.telegram_id, data.item_id, new_level))
+    else:
+        cursor.execute("UPDATE user_upgrades SET level = ? WHERE telegram_id = ? AND item_id = ?", (new_level, data.telegram_id, data.item_id))
+        
+    cursor.execute("UPDATE users SET balance = ?, last_income_tick = ? WHERE telegram_id = ?", (new_balance, datetime.datetime.now().isoformat(), data.telegram_id))
+    conn.commit()
+    conn.close()
+    
+    return {"success": True, "new_balance": new_balance, "new_level": new_level, "next_price": calculate_upgrade_cost(data.item_id, new_level), "is_first_buy": (new_level == 1)}
+
+@app.post("/api/daily_bonus")
+async def claim_daily_bonus(data: UserIDRequest):
+    """Кнопка ежедневного бонуса"""
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT balance, last_daily_bonus FROM users WHERE telegram_id = ?", (data.telegram_id,))
+    res = cursor.fetchone()
+    
+    balance, last_bonus_str = res
+    now = datetime.datetime.now()
+    
+    if last_bonus_str:
+        last_bonus = datetime.datetime.fromisoformat(last_bonus_str)
+        if (now - last_bonus).total_seconds() < 86400:
+            conn.close()
+            return {"success": False, "message": "Бонус уже получен! Возвращайся завтра."}
+            
+    new_balance = round(balance + 0.10, 2)
+    cursor.execute("UPDATE users SET balance = ?, last_daily_bonus = ? WHERE telegram_id = ?", (new_balance, now.isoformat(), data.telegram_id))
+    conn.commit()
+    conn.close()
+    return {"success": True, "new_balance": new_balance, "message": "Успешно получено $0.10!"}
+
+# ==========================================
+# 4. ТЕЛЕГРАМ БОТ (Интерфейс в чате)
+# ==========================================
+bot = Bot(token=BOT_TOKEN)
+dp = Dispatcher()
+router = Router()
+
+@router.message(Command("start"))
+async def cmd_start(message: Message):
+    # Приветствие и кнопка запуска Web App
+    welcome = f"Привет, <b>{message.from_user.first_name}</b>!\n\nЖми кнопку ниже, чтобы начать свой Путь Успеха!"
+    markup = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🚀 Открыть Империю", web_app=WebAppInfo(url="ССЫЛКА_НА_ФРОНТЕНД"))]
+    ])
+    await message.answer(welcome, reply_markup=markup, parse_mode="HTML")
+
+dp.include_router(router)
+
+async def main():
+    config = uvicorn.Config(app, host="0.0.0.0", port=8000, log_level="info")
+    server = uvicorn.Server(config)
+    asyncio.create_task(server.serve())
+    await dp.start_polling(bot)
+
+if __name__ == "__main__":
+    asyncio.run(main())

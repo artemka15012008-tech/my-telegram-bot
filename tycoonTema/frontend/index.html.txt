@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Путь Успеха Tycoon</title>
+    <style>
+        body { font-family: 'Arial', sans-serif; background: #111; color: #fff; margin: 0; padding: 0; text-align: center; overflow: hidden; }
+        
+        /* Игровой фон будет меняться через JS */
+        .game-container { 
+            background-position: center; 
+            background-repeat: no-repeat; 
+            background-size: cover; 
+            height: 100vh; 
+            display: flex; 
+            flex-direction: column; 
+            justify-content: space-between; 
+            transition: background-image 0.5s ease-in-out; 
+        }
+        
+        .header { background: rgba(0,0,0,0.8); padding: 15px; font-size: 22px; color: #00ffcc; font-weight: bold; border-bottom: 2px solid #222; }
+        .ips-display { font-size: 14px; color: #aaa; font-weight: normal; margin-top: 5px; }
+        
+        .character-box { margin: auto; height: 220px; }
+        .character-box img { height: 100%; transition: transform 0.1s ease; object-fit: contain; }
+        .character-box img:active { transform: scale(0.95); }
+        
+        /* Магазин улучшений */
+        .shop-container { background: rgba(15, 23, 42, 0.95); border-top-left-radius: 20px; border-top-right-radius: 20px; padding: 15px; max-height: 45vh; overflow-y: auto; border-top: 2px solid #0ea5e9; }
+        .shop-section-title { text-align: left; font-size: 15px; color: #0ea5e9; font-weight: bold; margin: 15px 0 5px 0; text-transform: uppercase; }
+        .shop-item { display: flex; align-items: center; justify-content: space-between; background: #1e293b; margin: 8px 0; padding: 10px; border-radius: 12px; border: 1px solid #334155; }
+        .shop-item img { width: 50px; height: 50px; border-radius: 8px; object-fit: cover; }
+        .item-info { flex-grow: 1; text-align: left; padding-left: 12px; }
+        .item-title { font-weight: bold; font-size: 14px; }
+        .buy-btn { background: #0ea5e9; color: #fff; border: none; padding: 8px 15px; font-weight: bold; border-radius: 6px; cursor: pointer; font-size: 13px; }
+        .buy-btn:active { background: #0284c7; }
+        
+        .bonus-btn { background: #eab308; color: #000; padding: 12px; font-weight: bold; margin: 10px auto 5px auto; width: 90%; border-radius: 10px; border: none; cursor: pointer; font-size: 15px;}
+    </style>
+</head>
+<body>
+
+    <div class="game-container" id="game-bg">
+        <div class="header">
+            Баланс: $<span id="balance">0.00</span>
+            <div class="ips-display">Доход: +$<span id="ips">0.00</span>/сек</div>
+        </div>
+
+        <!-- Центральный элемент: Персонаж -->
+        <div class="character-box">
+            <img id="character" src="assets/characters/skeleton_1.png" alt="Скелет">
+        </div>
+
+        <button class="bonus-btn" onclick="claimDailyBonus()">🎁 Ежедневный Бонус (+$0.10)</button>
+
+        <!-- Меню магазина -->
+        <div class="shop-container">
+            
+            <div class="shop-section-title">Бизнесы</div>
+            
+            <div class="shop-item">
+                <img src="assets/businesses/stall.png">
+                <div class="item-info"><div class="item-title">Ларек</div><small>Лвл: <span id="lvl-stall">0</span> (+0.05/с)</small></div>
+                <button class="buy-btn" onclick="buyUpgrade('stall')">$<span id="price-stall">0.00</span></button>
+            </div>
+            
+            <div class="shop-item">
+                <img src="assets/businesses/office.png">
+                <div class="item-info"><div class="item-title">Офис</div><small>Лвл: <span id="lvl-office">0</span> (+1.50/с)</small></div>
+                <button class="buy-btn" onclick="buyUpgrade('office')">$<span id="price-office">0.00</span></button>
+            </div>
+
+            <div class="shop-item">
+                <img src="assets/businesses/factory.png">
+                <div class="item-info"><div class="item-title">Завод</div><small>Лвл: <span id="lvl-factory">0</span> (+30.00/с)</small></div>
+                <button class="buy-btn" onclick="buyUpgrade('factory')">$<span id="price-factory">0.00</span></button>
+            </div>
+
+            <div class="shop-item">
+                <img src="assets/businesses/ai_company.png">
+                <div class="item-info"><div class="item-title">ИИ-Компания</div><small>Лвл: <span id="lvl-ai_company">0</span> (+800.0/с)</small></div>
+                <button class="buy-btn" onclick="buyUpgrade('ai_company')">$<span id="price-ai_company">0.00</span></button>
+            </div>
+
+            <div class="shop-item">
+                <img src="assets/businesses/corporation.png">
+                <div class="item-info"><div class="item-title">Корпорация</div><small>Лвл: <span id="lvl-corporation">0</span> (+15к/с)</small></div>
+                <button class="buy-btn" onclick="buyUpgrade('corporation')">$<span id="price-corporation">0.00</span></button>
+            </div>
+
+            <div class="shop-section-title">Транспорт</div>
+            
+            <div class="shop-item">
+                <img src="assets/transport/bike.png">
+                <div class="item-info"><div class="item-title">Велосипед</div><small>Лвл: <span id="lvl-bike">0</span> (+0.02/с)</small></div>
+                <button class="buy-btn" onclick="buyUpgrade('bike')">$<span id="price-bike">0.00</span></button>
+            </div>
+            
+            <div class="shop-item">
+                <img src="assets/transport/vaz.png">
+                <div class="item-info"><div class="item-title">ВАЗ 2105</div><small>Лвл: <span id="lvl-vaz">0</span> (+2.00/с)</small></div>
+                <button class="buy-btn" onclick="buyUpgrade('vaz')">$<span id="price-vaz">0.00</span></button>
+            </div>
+
+            <div class="shop-item">
+                <img src="assets/transport/ferrari.png">
+                <div class="item-info"><div class="item-title">Ferrari</div><small>Лвл: <span id="lvl-ferrari">0</span> (+150.0/с)</small></div>
+                <button class="buy-btn" onclick="buyUpgrade('ferrari')">$<span id="price-ferrari">0.00</span></button>
+            </div>
+
+            <div class="shop-item">
+                <img src="assets/transport/helicopter.png">
+                <div class="item-info"><div class="item-title">Вертолет</div><small>Лвл: <span id="lvl-helicopter">0</span> (+4000/с)</small></div>
+                <button class="buy-btn" onclick="buyUpgrade('helicopter')">$<span id="price-helicopter">0.00</span></button>
+            </div>
+            
+        </div>
+    </div>
+
+    <!-- Скрипт связи Telegram и Бэкенда -->
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script>
+        const tg = window.Telegram.WebApp;
+        tg.expand();
+
+        // Берем ID пользователя из ТГ (если тестируем в браузере - ставим заглушку 123456789)
+        const userId = tg.initDataUnsafe.user ? tg.initDataUnsafe.user.id : 123456789;
+        
+        // ВАЖНО: Сюда вставь свою HTTPS ссылку от ngrok!
+        const API_URL = "ЗАМЕНИ_НА_HTTPS_URL_БЭКЕНДА"; 
+
+        let balance = 0.0;
+        
+        // Сюжетные уведомления
+        const alerts = {
+            bike: "Цепь скрипит, зато педали крутятся! Главное - штаниной не зацепиться.",
+            vaz: "Машина завелась со второго раза — для нашего района это невероятный успех!",
+            stall: "Первая торговая точка запущена. Запах шаурмы приносит первые копейки.",
+            ferrari: "Рев мотора заглушает завистливые вздохи прохожих.",
+            helicopter: "Пробки? Какие пробки? Твой путь лежит через облака."
+        };
+
+        // Логика смены 5 стадий
+        function updateVisuals(ips) {
+            let stage = 1; // По умолчанию бомж (коробка)
+            
+            if (ips >= 15000) { stage = 5; }      // Остров + Босс
+            else if (ips >= 800) { stage = 4; }   // Пентхаус + Смокинг
+            else if (ips >= 30) { stage = 3; }    // Квартира + Пиджак
+            else if (ips >= 1.5) { stage = 2; }   // Общага + Спортивка
+
+            document.getElementById('character').src = `assets/characters/skeleton_${stage}.png`;
+            document.getElementById('game-bg').style.backgroundImage = `url('assets/bg/bg_${stage}.jpg')`;
+        }
+
+        // Загрузка данных с сервера
+        async function syncGame() {
+            try {
+                let res = await fetch(`${API_URL}/api/sync`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ telegram_id: userId })
+                });
+                let data = await res.json();
+                
+                balance = data.balance;
+                document.getElementById('balance').innerText = balance.toFixed(2);
+                document.getElementById('ips').innerText = data.income_per_second.toFixed(2);
+                
+                if (data.offline_earned > 0) {
+                    tg.showAlert(`Пока тебя не было, бизнес принес: $${data.offline_earned}`);
+                }
+
+                updateVisuals(data.income_per_second);
+
+                // Обновляем цены и уровни на кнопках
+                for (let key in data.levels) {
+                    if (document.getElementById(`lvl-${key}`)) {
+                        document.getElementById(`lvl-${key}`).innerText = data.levels[key];
+                        document.getElementById(`price-${key}`).innerText = data.prices[key].toFixed(2);
+                    }
+                }
+            } catch(e) { console.error("Ошибка синхронизации", e); }
+        }
+
+        // Покупка
+        async function buyUpgrade(itemId) {
+            try {
+                let res = await fetch(`${API_URL}/api/upgrade`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ telegram_id: userId, item_id: itemId })
+                });
+                let data = await res.json();
+                
+                if(!data.success) { 
+                    tg.showAlert(data.message); 
+                    return; 
+                }
+
+                syncGame(); // Обновляем весь экран
+                
+                if(data.is_first_buy && alerts[itemId]) { 
+                    tg.showAlert(alerts[itemId]); 
+                }
+            } catch(e) { console.error("Ошибка покупки", e); }
+        }
+
+        // Ежедневный бонус
+        async function claimDailyBonus() {
+            try {
+                let res = await fetch(`${API_URL}/api/daily_bonus`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ telegram_id: userId })
+                });
+                let data = await res.json();
+                
+                tg.showAlert(data.message);
+                if(data.success) syncGame();
+            } catch(e) { console.error("Ошибка бонуса", e); }
+        }
+
+        // Плавное начисление баланса на экране
+        setInterval(() => {
+            let ips = parseFloat(document.getElementById('ips').innerText);
+            if (ips > 0) {
+                balance += ips / 10; // Тикаем 10 раз в секунду
+                document.getElementById('balance').innerText = balance.toFixed(2);
+            }
+        }, 100);
+
+        // Запускаем при открытии
+        syncGame();
+    </script>
+</body>
+</html>
